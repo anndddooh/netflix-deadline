@@ -101,6 +101,11 @@ async function authenticate(c: Ctx, db: Db): Promise<User | null> {
     if (u) return u;
   }
   // 2) Web のセッションクッキー
+  return authenticateSession(c, db);
+}
+
+/** Web のセッションクッキーだけで認証する（拡張機能トークンでは許可しない操作用） */
+async function authenticateSession(c: Ctx, db: Db): Promise<User | null> {
   const secret = c.env.SESSION_SECRET;
   if (secret) {
     const cookieVal = readCookie(c.req.header('Cookie'), SESSION_COOKIE);
@@ -331,6 +336,20 @@ app.patch('/auth/me', async (c) => {
 
   await db.update(users).set(patch).where(eq(users.id, user.id));
   return c.json(toUserInfo({ ...user, ...patch }));
+});
+
+/**
+ * 拡張機能のペアリングトークンを再発行する。古いトークンは即座に使えなくなる。
+ * 漏れたトークンで新しいトークンを取得されないよう、Web のログインでのみ許可する。
+ */
+app.post('/auth/extension-token', async (c) => {
+  const db = drizzle(c.env.DB);
+  const user = await authenticateSession(c, db);
+  if (!user) return c.json({ error: 'unauthorized' }, 401);
+
+  const extensionToken = crypto.randomUUID();
+  await db.update(users).set({ extensionToken }).where(eq(users.id, user.id));
+  return c.json(toUserInfo({ ...user, extensionToken }));
 });
 
 /** ログアウト（セッションクッキーを失効させる） */

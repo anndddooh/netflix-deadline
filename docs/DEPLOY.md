@@ -134,9 +134,8 @@ https://netflix-deadline-api.<your-subdomain>.workers.dev/
 Chrome 拡張機能のポップアップで:
 
 - **API URL**: `https://netflix-deadline-api.<your-subdomain>.workers.dev`
-- **ペアリングトークン**: 本番 Web にログイン後、`/auth/me` の `extensionToken` を確認して貼る
-  - 例: `curl https://netflix-deadline-api.<your-subdomain>.workers.dev/auth/me --cookie "nd_session=..."`
-  - または将来的に Web の設定画面に表示するように追加する
+- **ペアリングトークン**: 本番 Web にログインし、設定画面の「EXTENSION」からコピーして貼る
+  - 漏れたときは同じ場所の「再発行」を押し、拡張機能に貼り直す（古いトークンは即座に無効になる）
 
 「設定保存」→ Netflix / Prime のマイリストページを開くと自動で同期される →「突き合わせ」（または cron 待ち）。
 

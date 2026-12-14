@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   issueAlexaLinkCode,
   issueLineLinkCode,
+  rotateExtensionToken,
   unlinkAlexa,
   unlinkLine,
   updateSettings,
@@ -27,22 +28,11 @@ export function SettingsPanel({ user, onUpdate }: Props) {
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
     null
   );
-  const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
 
   const dirty =
     notifyEmail !== user.notifyEmail ||
     digestWeekday !== user.digestWeekday ||
     thresholdDays !== user.thresholdDays;
-
-  const copy = async (label: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedLabel(label);
-      setTimeout(() => setCopiedLabel(null), 2000);
-    } catch {
-      window.prompt(`${label} をコピーしてください`, value);
-    }
-  };
 
   const save = async () => {
     setSaving(true);
@@ -197,39 +187,88 @@ export function SettingsPanel({ user, onUpdate }: Props) {
         <AlexaLinkSection user={user} onUpdate={onUpdate} />
       </div>
 
-      {/* EXTENSION */}
-      <section className="settings-card">
-        <h2 className="card-h">EXTENSION — 拡張機能の接続</h2>
-        <p className="card-p" style={{ marginBottom: 16 }}>
-          Chrome 拡張機能のポップアップに、下の2つの値を貼り付けてください。
-        </p>
-        <div className="ext-row">
-          <span className="ext-label">API URL</span>
-          <code className="ext-code">{window.location.origin}</code>
-          <button
-            className="btn-ghost ext-copy"
-            onClick={() => copy('API URL', window.location.origin)}
-          >
-            コピー
-          </button>
-        </div>
-        <div className="ext-row">
-          <span className="ext-label">ペアリングトークン</span>
-          <code className="ext-code">{user.extensionToken}</code>
-          <button
-            className="btn-ghost ext-copy"
-            onClick={() => copy('ペアリングトークン', user.extensionToken)}
-          >
-            コピー
-          </button>
-        </div>
-        {copiedLabel && (
-          <p className="settings-msg ok" style={{ marginLeft: 0, marginTop: 10 }}>
-            「{copiedLabel}」をコピーしました
-          </p>
-        )}
-      </section>
+      <ExtensionSection user={user} onUpdate={onUpdate} />
     </>
+  );
+}
+
+function ExtensionSection({ user, onUpdate }: Props) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
+    null
+  );
+
+  const copy = async (label: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setMessage({ kind: 'ok', text: `「${label}」をコピーしました` });
+    } catch {
+      window.prompt(`${label} をコピーしてください`, value);
+    }
+  };
+
+  const rotate = async () => {
+    if (
+      !confirm(
+        'ペアリングトークンを再発行しますか？\n今のトークンは使えなくなり、拡張機能に新しいトークンを貼り直すまで同期が止まります。'
+      )
+    )
+      return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      onUpdate(await rotateExtensionToken());
+      setMessage({
+        kind: 'ok',
+        text: '再発行しました。新しいトークンをコピーして、拡張機能のポップアップに貼り付け「設定保存」を押してください。',
+      });
+    } catch (e) {
+      setMessage({ kind: 'error', text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="settings-card">
+      <h2 className="card-h">EXTENSION — 拡張機能の接続</h2>
+      <p className="card-p" style={{ marginBottom: 16 }}>
+        Chrome 拡張機能のポップアップに、下の2つの値を貼り付けてください。
+        トークンが他人に見られたときは再発行してください。
+      </p>
+      <div className="ext-row">
+        <span className="ext-label">API URL</span>
+        <code className="ext-code">{window.location.origin}</code>
+        <button
+          className="btn-ghost ext-copy"
+          onClick={() => copy('API URL', window.location.origin)}
+        >
+          コピー
+        </button>
+      </div>
+      <div className="ext-row">
+        <span className="ext-label">ペアリングトークン</span>
+        <code className="ext-code">{user.extensionToken}</code>
+        <button
+          className="btn-ghost ext-copy"
+          onClick={() => copy('ペアリングトークン', user.extensionToken)}
+          disabled={busy}
+        >
+          コピー
+        </button>
+        <button className="btn-ghost ext-copy" onClick={rotate} disabled={busy}>
+          {busy ? '再発行中…' : '再発行'}
+        </button>
+      </div>
+      {message && (
+        <p
+          className={`settings-msg ${message.kind}`}
+          style={{ marginLeft: 0, marginTop: 10 }}
+        >
+          {message.text}
+        </p>
+      )}
+    </section>
   );
 }
 
