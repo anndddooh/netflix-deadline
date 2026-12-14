@@ -200,7 +200,7 @@ export function WatchlistList({ items }: { items: WatchlistEntry[] }) {
               >
                 <span className="badge prime">PRIME</span>ウォッチリスト ↗
               </a>
-              <span>編集後、拡張機能の「同期」で反映</span>
+              <span>編集後、開き直すと拡張機能が自動で反映</span>
             </div>
           </div>
         </div>
