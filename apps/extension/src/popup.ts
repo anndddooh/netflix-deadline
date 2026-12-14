@@ -1,7 +1,6 @@
-import type {
-  SyncWatchlistRequest,
-  SyncWatchlistResponse,
-} from '@netflix-deadline/shared';
+import type { SyncWatchlistRequest } from '@netflix-deadline/shared';
+import { postSync } from './api';
+import type { LastAutoSync } from './messages';
 import { scrapeMyList, type ScrapeResult } from './scraper';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
@@ -18,10 +17,14 @@ const setStatus = (msg: string) => {
   statusEl.textContent = msg;
 };
 
-// 初回ロード: 保存済みの設定を復元
-chrome.storage.local.get(['apiUrl', 'token']).then((v: Record<string, unknown>) => {
+// 初回ロード: 保存済みの設定と、直近の自動同期の結果を復元
+chrome.storage.local.get(['apiUrl', 'token', 'lastAutoSync']).then((v: Record<string, unknown>) => {
   apiUrlInput.value = (v.apiUrl as string) ?? 'http://localhost:8787';
   tokenInput.value = (v.token as string) ?? '';
+  const last = v.lastAutoSync as LastAutoSync | undefined;
+  if (last) {
+    setStatus(`直近の自動同期（${new Date(last.at).toLocaleString('ja-JP')}）\n${last.message}${last.detail ? `\n\n${last.detail}` : ''}`);
+  }
 });
 
 $<HTMLButtonElement>('save').addEventListener('click', async () => {
@@ -41,7 +44,7 @@ $<HTMLButtonElement>('sync').addEventListener('click', async () => {
   }
 
   setStatus(
-    'スクレイピング中...\n（Prime は全件をスクロール収集するため数十秒かかることがあります。\nこのポップアップを閉じないでください）'
+    'スクレイピング中...\n（全件をスクロール収集するため数十秒かかることがあります。\nこのポップアップを閉じないでください）'
   );
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -74,7 +77,8 @@ $<HTMLButtonElement>('sync').addEventListener('click', async () => {
   }
   if (result.items.length === 0) {
     setStatus(
-      `${result.service}: 作品が0件でした。マイリストが空か selector が外れています。`
+      result.diagnostics.note ??
+        `${result.service}: 作品が0件でした。マイリストが空か selector が外れています。`
     );
     return;
   }
@@ -90,20 +94,7 @@ $<HTMLButtonElement>('sync').addEventListener('click', async () => {
   };
 
   try {
-    const res = await fetch(`${apiUrl}/api/watchlist/sync`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const text = await res.text();
-      setStatus(`同期エラー HTTP ${res.status}: ${text.slice(0, 300)}`);
-      return;
-    }
-    const json = (await res.json()) as SyncWatchlistResponse;
+    const json = await postSync({ apiUrl, token }, payload);
     setStatus(
       `同期完了\n` +
         `サービス: ${json.service}\n` +

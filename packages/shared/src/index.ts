@@ -119,3 +119,5 @@ export interface CandidatesResponse {
 export interface ConfirmMatchRequest {
   jwObjectId: string;
 }
+
+export { normalizeTitle, pairRenamed } from './title';

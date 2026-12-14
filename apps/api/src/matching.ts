@@ -1,17 +1,7 @@
 // マイリスト作品を JustWatch のエントリに突き合わせ、配信終了日を求める。
 
-import type { StreamingService } from '@netflix-deadline/shared';
+import { normalizeTitle, type StreamingService } from '@netflix-deadline/shared';
 import { searchTitles, type JwNode } from './justwatch';
-
-/** 比較用のタイトル正規化（全角数字・括弧・記号・空白のゆれを吸収） */
-export function normalizeTitle(s: string): string {
-  return (s ?? '')
-    .replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
-    .replace(/[（(【\[].*?[）)】\]]/g, '')
-    .replace(/[\s　・･:：/／\-‐－―]/g, '')
-    .toLowerCase()
-    .trim();
-}
 
 /** 検索クエリ用にノイズ（括弧・シーズン表記）を軽く落とす */
 function stripForQuery(s: string): string {
