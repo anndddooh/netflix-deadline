@@ -12,6 +12,7 @@ import type {
   UserInfoResponse,
   WatchlistEntry,
 } from '@netflix-deadline/shared';
+import { pairRenamed } from '@netflix-deadline/shared';
 import { users, watchlistItems, type User } from './db/schema';
 import {
   buildSearchQuery,
@@ -511,6 +512,8 @@ app.get('/api/watchlist', async (c) => {
  * 拡張機能からのマイリスト同期。
  * 受け取った items を「そのサービスのマイリスト全体のスナップショット」とみなし、
  * upsert したうえで、payload に無い既存作品（＝マイリストから外された作品）を削除する。
+ * 配信側で ID だけ差し替わった作品（Prime で多い）は、突き合わせ結果を失わないよう
+ * 削除・新規登録ではなく externalId の更新として扱う。
  */
 app.post('/api/watchlist/sync', async (c) => {
   const db = drizzle(c.env.DB);
@@ -528,15 +531,34 @@ app.post('/api/watchlist/sync', async (c) => {
   const { service, items } = body;
   const now = Date.now();
 
-  // 既存作品の externalId 集合（新規件数の判定用）
+  // 既存作品（新規件数の判定・ID 差し替えの検出用）
   const existing = await db
-    .select({ externalId: watchlistItems.externalId })
+    .select({
+      id: watchlistItems.id,
+      externalId: watchlistItems.externalId,
+      title: watchlistItems.title,
+      entityType: watchlistItems.entityType,
+    })
     .from(watchlistItems)
     .where(
       and(eq(watchlistItems.userId, user.id), eq(watchlistItems.service, service))
     )
     .all();
   const existingIds = new Set(existing.map((r) => r.externalId));
+  const incomingSet = new Set(items.map((i) => i.externalId));
+
+  // ID や題名の表記だけが変わった作品は、行を残して externalId を差し替える
+  const { pairs, missing } = pairRenamed(
+    existing.filter((r) => !incomingSet.has(r.externalId)),
+    items.filter((i) => !existingIds.has(i.externalId))
+  );
+  for (const [row, item] of pairs) {
+    await db
+      .update(watchlistItems)
+      .set({ externalId: item.externalId })
+      .where(eq(watchlistItems.id, row.id));
+    existingIds.add(item.externalId);
+  }
 
   // upsert
   let added = 0;
@@ -571,10 +593,7 @@ app.post('/api/watchlist/sync', async (c) => {
   // マイリストから外された作品を削除。
   // D1 は1ステートメントあたりバインド変数100個までなので NOT IN は使えない。
   // 差分を JS で計算し、80件ずつ IN で削除する。
-  const incomingSet = new Set(items.map((i) => i.externalId));
-  const toDelete = existing
-    .map((r) => r.externalId)
-    .filter((id) => !incomingSet.has(id));
+  const toDelete = missing.map((r) => r.externalId);
 
   let removed = 0;
   const CHUNK = 80;

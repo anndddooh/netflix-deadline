@@ -1,4 +1,4 @@
-// 拡張機能をビルドする。dist/ に popup.html / popup.js / manifest.json を配置する。
+// 拡張機能をビルドする。dist/ に各エントリの JS と popup.html / manifest.json を配置する。
 //   開発: node build.mjs --watch
 //   本番: node build.mjs
 
@@ -8,10 +8,12 @@ import { copyFile, mkdir } from 'node:fs/promises';
 const watch = process.argv.includes('--watch');
 
 const buildOpts = {
-  entryPoints: ['src/popup.ts'],
+  entryPoints: ['src/popup.ts', 'src/background.ts', 'src/auto-sync.ts'],
   bundle: true,
-  format: 'esm',
-  outfile: 'dist/popup.js',
+  // auto-sync.js は executeScript({files}) で注入する。再注入時に変数の再宣言エラーに
+  // ならないよう iife にする。
+  format: 'iife',
+  outdir: 'dist',
   target: 'chrome120',
   logLevel: 'info',
   // executeScript({func}) で関数を .toString() するため、

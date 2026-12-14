@@ -9,13 +9,20 @@ export interface ScrapeResult {
   scrapedAt: string;
   items: ScrapedItem[];
   diagnostics: {
-    matchedLinks?: number;
     scrollIterations?: number;
+    /** Prime: 下り（1回目）で集めた件数。上りで増えたなら取りこぼしが起きている */
+    firstPass?: number;
+    /** Prime: 作品リンクを認識できなかったカードの作品名 */
+    unreadable?: string[];
     note?: string;
   };
 }
 
-export async function scrapeMyList(): Promise<ScrapeResult> {
+/** signal は自動同期用。中断されると signal.reason を投げる（ポップアップからは渡さない） */
+export async function scrapeMyList(
+  opts: { signal?: AbortSignal } = {}
+): Promise<ScrapeResult> {
+  const { signal } = opts;
   const host = location.hostname;
   const result: ScrapeResult = {
     service: null,
@@ -43,24 +50,90 @@ export async function scrapeMyList(): Promise<ScrapeResult> {
   // ================= Netflix =================
   if (host.includes('netflix.com')) {
     result.service = 'netflix';
-    const links = Array.from(
-      document.querySelectorAll('a[href*="/watch/"], a[href*="/title/"]')
-    );
+    // 「マイNetflix」画面の「マイリスト」行（横スクロール）だけを対象にする。
+    // 他の行やお知らせ欄にも作品リンクがあるため、ページ全体からは拾わない。
+    // DOM には前後十数件しか無いので、右矢印で送りながら集める。末尾の次は先頭に戻る。
+    const findRow = () =>
+      Array.from(
+        document.querySelectorAll('[data-uia^="carousel-row-section"]')
+      ).find((row) =>
+        /^(マイリスト|my list)$/i.test(
+          (row.querySelector('h2')?.textContent ?? '')
+            .replace(/[\u200b-\u200d\ufeff]/g, '')
+            .trim()
+        )
+      );
+
+    let row = findRow();
+    for (let i = 0; !row && i < 60; i++) {
+      await sleep(250);
+      signal?.throwIfAborted();
+      row = findRow();
+    }
+    if (!row) {
+      result.diagnostics.note =
+        'Netflix の画面に「マイリスト」の行が見つかりませんでした。';
+      return result;
+    }
+    const listRow = row;
+
     const map = new Map<string, ScrapedItem>();
-    for (const a of links) {
-      const m = (a.getAttribute('href') ?? '').match(/\/(?:watch|title)\/(\d+)/);
-      if (!m || !m[1]) continue;
-      const id = m[1];
-      if (!map.has(id)) {
-        map.set(id, {
-          service: 'netflix',
-          externalId: id,
-          title: titleOf(a),
-        });
+    /** 表示中のカードを取り込み、その ID を並び順で返す */
+    const collect = (): string[] => {
+      const ids: string[] = [];
+      for (const a of listRow.querySelectorAll('a[href*="jbv="]')) {
+        const id = (a.getAttribute('href') ?? '').match(/[?&]jbv=(\d+)/)?.[1];
+        if (!id) continue;
+        ids.push(id);
+        if (!map.has(id)) {
+          map.set(id, { service: 'netflix', externalId: id, title: titleOf(a) });
+        }
       }
+      return ids;
+    };
+    const nextButton = () =>
+      listRow.querySelector<HTMLButtonElement>(
+        '[data-uia="carousel-hawkins-right-button"]'
+      );
+
+    const firstId = collect()[0];
+    // 全件が1画面に収まるときは矢印が出ない
+    let complete = !nextButton();
+    let firstLeft = false;
+    let stagnant = 0;
+    let clicks = 0;
+    while (!complete && clicks < 300) {
+      const before = map.size;
+      const button = nextButton();
+      if (!button) break;
+      button.click();
+      clicks++;
+
+      // カードの並びが 500ms 変わらなくなるまで待つ（最大 4 秒）
+      let prev = '';
+      let same = 0;
+      for (let i = 0; i < 40 && same < 5; i++) {
+        await sleep(100);
+        signal?.throwIfAborted();
+        const ids = collect().join();
+        same = ids === prev ? same + 1 : 0;
+        prev = ids;
+      }
+
+      const firstShown = firstId !== undefined && collect().includes(firstId);
+      if (!firstShown) firstLeft = true;
+      stagnant = map.size === before ? stagnant + 1 : 0;
+      // 先頭が一度消えて再び現れた＝一周した。件数が少なく先頭が消えない場合は、
+      // 送っても増えなくなったことで判断する。
+      complete = firstShown && stagnant > 0 && (firstLeft || stagnant >= 3);
+    }
+
+    result.diagnostics.scrollIterations = clicks;
+    if (!complete) {
+      result.diagnostics.note = `Netflix のマイリストを最後まで読み取れませんでした（${map.size} 件で中断）。`;
+      return result;
     }
     result.items = Array.from(map.values());
-    result.diagnostics.matchedLinks = links.length;
     return result;
   }
 
@@ -71,7 +144,16 @@ export async function scrapeMyList(): Promise<ScrapeResult> {
     result.service = 'prime';
     const map = new Map<string, ScrapedItem>();
 
+    const unreadable = new Set<string>();
     const collect = () => {
+      for (const card of document.querySelectorAll('article[data-card-title]')) {
+        const readable = Array.from(card.querySelectorAll('a[href]')).some((a) =>
+          /\/detail\/[0-9A-Za-z]{8,}/.test(a.getAttribute('href') ?? '')
+        );
+        const name = card.getAttribute('data-card-title') ?? '';
+        if (readable) unreadable.delete(name);
+        else unreadable.add(name);
+      }
       for (const a of document.querySelectorAll('a[href*="/detail/"]')) {
         const m = (a.getAttribute('href') ?? '').match(
           /\/detail\/([0-9A-Za-z]{8,})/
@@ -92,16 +174,22 @@ export async function scrapeMyList(): Promise<ScrapeResult> {
       }
     };
 
-    // 描画が落ち着くまで待つ適応待ち（最大 maxMs）
-    const waitForRender = async (maxMs = 2500) => {
+    // 描画が落ち着く（600ms 変化しない）まで待つ適応待ち（最大 maxMs）
+    const waitForRender = async (maxMs = 4000) => {
       const deadline = Date.now() + maxMs;
-      let prev = -1;
+      let prev = '';
+      let same = 0;
       while (Date.now() < deadline) {
         await sleep(150);
-        const n = document.querySelectorAll('a[href*="/detail/"]').length;
-        const h = document.documentElement.scrollHeight;
-        const sig = n * 100000 + h;
-        if (sig === prev) return;
+        signal?.throwIfAborted();
+        // 仮想スクロールではリンク数が変わらず中身だけ入れ替わるので、顔ぶれで比べる
+        const sig =
+          document.documentElement.scrollHeight +
+          Array.from(document.querySelectorAll('a[href*="/detail/"]'))
+            .map((a) => a.getAttribute('href'))
+            .join();
+        same = sig === prev ? same + 1 : 0;
+        if (same >= 4) return;
         prev = sig;
       }
     };
@@ -113,6 +201,7 @@ export async function scrapeMyList(): Promise<ScrapeResult> {
     let iterations = 0;
     let stable = 0;
     for (let i = 0; i < 500; i++) {
+      signal?.throwIfAborted();
       iterations = i + 1;
       collect();
       const before = map.size;
@@ -131,7 +220,19 @@ export async function scrapeMyList(): Promise<ScrapeResult> {
       }
     }
     collect();
+    result.diagnostics.firstPass = map.size;
+
+    // 上りでもう一度集め、描画が間に合わず取りこぼした作品を拾う
+    while (window.scrollY > 0) {
+      signal?.throwIfAborted();
+      const y = window.scrollY;
+      window.scrollBy(0, -Math.round(window.innerHeight * 0.6));
+      await waitForRender();
+      collect();
+      if (window.scrollY >= y) break;
+    }
     window.scrollTo(0, startY);
+    result.diagnostics.unreadable = Array.from(unreadable);
 
     result.items = Array.from(map.values());
     result.diagnostics.scrollIterations = iterations;

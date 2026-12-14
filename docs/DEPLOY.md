@@ -138,7 +138,7 @@ Chrome 拡張機能のポップアップで:
   - 例: `curl https://netflix-deadline-api.<your-subdomain>.workers.dev/auth/me --cookie "nd_session=..."`
   - または将来的に Web の設定画面に表示するように追加する
 
-「設定保存」→ Netflix / Prime のマイリストページで「同期」→「突き合わせ」（または cron 待ち）。
+「設定保存」→ Netflix / Prime のマイリストページを開くと自動で同期される →「突き合わせ」（または cron 待ち）。
 
 ## LINE 通知（任意）
 
