@@ -41,6 +41,13 @@ export async function updateSettings(patch: UpdateSettingsRequest): Promise<User
   return res.json();
 }
 
+/** 拡張機能のペアリングトークンを再発行する。返り値は最新ユーザー情報。 */
+export async function rotateExtensionToken(): Promise<UserInfo> {
+  const res = await fetch('/auth/extension-token', { method: 'POST' });
+  if (!res.ok) throw new Error(`トークンの再発行に失敗（${res.status}）`);
+  return res.json();
+}
+
 /** 指定作品の JustWatch 候補を取得する。query で再検索可能。 */
 export async function fetchCandidates(itemId: string, query?: string): Promise<CandidatesResponse> {
   const url = `/api/watchlist/items/${encodeURIComponent(itemId)}/candidates` +
