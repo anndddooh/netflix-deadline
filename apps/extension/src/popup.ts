@@ -11,6 +11,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
 
 const apiUrlInput = $<HTMLInputElement>('apiUrl');
 const tokenInput = $<HTMLInputElement>('token');
+const netflixProfileInput = $<HTMLInputElement>('netflixProfile');
 const statusEl = $<HTMLPreElement>('status');
 
 const setStatus = (msg: string) => {
@@ -18,9 +19,10 @@ const setStatus = (msg: string) => {
 };
 
 // 初回ロード: 保存済みの設定と、直近の自動同期の結果を復元
-chrome.storage.local.get(['apiUrl', 'token', 'lastAutoSync']).then((v: Record<string, unknown>) => {
+chrome.storage.local.get(['apiUrl', 'token', 'netflixProfile', 'lastAutoSync']).then((v: Record<string, unknown>) => {
   apiUrlInput.value = (v.apiUrl as string) ?? 'http://localhost:8787';
   tokenInput.value = (v.token as string) ?? '';
+  netflixProfileInput.value = (v.netflixProfile as string) ?? '';
   const last = v.lastAutoSync as LastAutoSync | undefined;
   if (last) {
     setStatus(`直近の自動同期（${new Date(last.at).toLocaleString('ja-JP')}）\n${last.message}${last.detail ? `\n\n${last.detail}` : ''}`);
@@ -31,6 +33,7 @@ $<HTMLButtonElement>('save').addEventListener('click', async () => {
   await chrome.storage.local.set({
     apiUrl: apiUrlInput.value.trim(),
     token: tokenInput.value.trim(),
+    netflixProfile: netflixProfileInput.value.trim(),
   });
   setStatus('設定を保存しました。');
 });

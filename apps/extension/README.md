@@ -32,6 +32,26 @@ npm run build -w @netflix-deadline/extension
 
 新規作品の配信終了日は毎時の cron が取得する。すぐ欲しいときはポップアップの「突き合わせ」を押す。
 
+### 定期的に同期する（macOS）
+
+`tools/sync-watchlists.sh` は、Chrome を（必要なら起動して）前面に出し、Netflix と Prime を順に開いて同期させ、
+終わったら閉じる。完了は拡張機能がタブのタイトルに出す `MIOSAME:<ok|hold|error>` で検知する。
+
+```bash
+tools/sync-watchlists.sh                  # 今すぐ実行
+tools/install-sync-schedule.sh 0 20 40    # 毎週日曜 20:40 に実行（曜日 時 分）
+tools/install-sync-schedule.sh uninstall  # 解除
+```
+
+- Chrome を起動し直すと Netflix のプロフィール選択画面が出る。ポップアップの「Netflix プロフィール名」に
+  画面の表示どおりの名前を入れて「設定保存」しておくと、自動で選ぶ
+- Chrome のプロフィールは `Default` を使う。拡張機能を別のプロフィールに入れている場合は
+  環境変数 `MIOSAME_CHROME_PROFILE` でフォルダ名を指定する（定期実行では `sync-watchlists.sh` の既定値を変える）
+- 初回は、Chrome の操作を許可するか macOS に聞かれる
+- 画面ロック中は解除されるまで待つ（最大 12 時間）。同期中は 1〜2 分 Chrome が前面に出る
+- 保留・失敗したときは通知を出し、ウィンドウを開いたまま残す
+- ログ: `~/Library/Logs/miosame-sync.log`
+
 ### 自動同期が送信しないケース
 
 同期 API は「送られた一覧に無い作品を削除する」ため、一覧が不完全な可能性があるときは送信しない。
@@ -42,6 +62,10 @@ npm run build -w @netflix-deadline/extension
 - 6 件以上が削除になる（ID や「(字幕版)」等の表記だけ変わったものは数えない） → 保留。ポップアップに出る作品名を確認し、
   正しければ「マイリストを同期」を手動で押す
 - `/watchlist/movie` などの絞り込み表示、Netflix の作品詳細モーダル表示中 → 対象外
+
+Prime は、触っていなくても数件が表示されたりされなかったりする。そのため表示されなくなった作品はすぐには消さず、
+21 日続けて表示されなかったときに削除する（`src/background.ts` の `GRACE_DAYS`）。ポップアップの
+「マイリストを同期」はこの猶予を使わず、表示されていない作品をその場で削除する。
 
 対象 URL の判定は `src/mylist.ts` にある。
 

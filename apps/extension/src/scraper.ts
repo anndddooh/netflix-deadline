@@ -154,7 +154,11 @@ export async function scrapeMyList(
         if (readable) unreadable.delete(name);
         else unreadable.add(name);
       }
-      for (const a of document.querySelectorAll('a[href*="/detail/"]')) {
+      // おすすめ等が混ざらないよう、一覧のカードがある画面ではその中だけを見る
+      const scope = document.querySelector('article[data-card-title]')
+        ? 'article[data-card-title] a[href*="/detail/"]'
+        : 'a[href*="/detail/"]';
+      for (const a of document.querySelectorAll(scope)) {
         const m = (a.getAttribute('href') ?? '').match(
           /\/detail\/([0-9A-Za-z]{8,})/
         );
@@ -174,8 +178,9 @@ export async function scrapeMyList(
       }
     };
 
-    // 描画が落ち着く（600ms 変化しない）まで待つ適応待ち（最大 maxMs）
-    const waitForRender = async (maxMs = 4000) => {
+    // 描画が落ち着く（1.2 秒変化しない）まで待つ適応待ち（最大 maxMs）。
+    // 急ぐと続きの読み込みが間に合わないことがあるので、ゆっくりめにする
+    const waitForRender = async (maxMs = 6000) => {
       const deadline = Date.now() + maxMs;
       let prev = '';
       let same = 0;
@@ -189,7 +194,7 @@ export async function scrapeMyList(
             .map((a) => a.getAttribute('href'))
             .join();
         same = sig === prev ? same + 1 : 0;
-        if (same >= 4) return;
+        if (same >= 8) return;
         prev = sig;
       }
     };
@@ -205,7 +210,7 @@ export async function scrapeMyList(
       iterations = i + 1;
       collect();
       const before = map.size;
-      window.scrollBy(0, Math.round(window.innerHeight * 0.85));
+      window.scrollBy(0, Math.round(window.innerHeight * 0.5));
       await waitForRender();
       collect();
       const atBottom =
@@ -214,7 +219,7 @@ export async function scrapeMyList(
       if (map.size === before && atBottom) {
         stable++;
         if (stable >= 3) break;
-        await sleep(400);
+        await sleep(1000);
       } else {
         stable = 0;
       }
@@ -226,7 +231,7 @@ export async function scrapeMyList(
     while (window.scrollY > 0) {
       signal?.throwIfAborted();
       const y = window.scrollY;
-      window.scrollBy(0, -Math.round(window.innerHeight * 0.6));
+      window.scrollBy(0, -Math.round(window.innerHeight * 0.5));
       await waitForRender();
       collect();
       if (window.scrollY >= y) break;
