@@ -9,8 +9,18 @@ export interface AutoSyncMessage {
   diagnostics: ScrapeResult['diagnostics'];
 }
 
+/** ok: 同期済み・変更なし / hold: 削除が多く保留 / error: 失敗・中断 */
+export type SyncStatus = 'ok' | 'hold' | 'error';
+
+/**
+ * この fragment 付きで開かれたタブは外部（tools/sync-watchlists.sh）からの起動とみなし、
+ * 結果をタブのタイトル「MIOSAME:<status> <message>」で知らせる。
+ */
+export const EXTERNAL_HASH = '#miosame-sync';
+
 /** background.ts → auto-sync.ts */
 export interface AutoSyncReply {
+  status: SyncStatus;
   message: string;
 }
 

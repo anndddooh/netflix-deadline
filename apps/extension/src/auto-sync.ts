@@ -2,20 +2,36 @@
 // 途中までの一覧を送ると残りが削除されてしまうので、
 // 最後まで収集できたと言えないときは送信せずに中断する。
 
-import type { AutoSyncMessage, AutoSyncReply } from './messages';
+import {
+  EXTERNAL_HASH,
+  type AutoSyncMessage,
+  type AutoSyncReply,
+  type SyncStatus,
+} from './messages';
 import { myListService } from './mylist';
 import { scrapeMyList } from './scraper';
 
-type AbortReason = 'left' | 'hidden' | 'user';
+type AbortReason = 'left' | 'hidden' | 'user' | 'gate';
 
 declare global {
   // 同じ document に何度注入されても状態を共有する
+  // eslint-disable-next-line no-var
+  var __miosameExternal: boolean | undefined;
+  // eslint-disable-next-line no-var
+  var __miosameReported: boolean | undefined;
   // eslint-disable-next-line no-var
   var __miosameAutoSync: { running: boolean; lastMessage: string } | undefined;
 }
 
 const SETTLE_MS = 2500;
 const SETTLE_TIMEOUT_MS = 30_000;
+
+// Netflix の「どなたが観ますか？」。ブラウザを起動し直すとマイリストの前に出る
+const GATE_TILE = 'button[data-uia^="profile-selector+tile-"]';
+const gateTiles = () => [...document.querySelectorAll<HTMLElement>(GATE_TILE)];
+
+// 単独で押しても一覧は動かないキー。スクリーンショット（⌘⇧4 など）で中断しないよう除外する
+const MODIFIER_KEYS = new Set(['Shift', 'Meta', 'Control', 'Alt', 'CapsLock']);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -43,6 +59,20 @@ function hideToast() {
   document.getElementById('miosame-toast')?.remove();
 }
 
+/** 結果を表示する。外部から開かれたタブではタイトルでも知らせる */
+function finish(status: SyncStatus, message: string) {
+  toast(message);
+  if (!globalThis.__miosameExternal) return;
+  globalThis.__miosameReported = true;
+  const title = `MIOSAME:${status} ${message}`;
+  // ページ側がタイトルを書き戻すことがあるので維持する
+  const apply = () => {
+    if (document.title !== title) document.title = title;
+  };
+  apply();
+  setInterval(apply, 500);
+}
+
 /** 非表示タブでは描画が進まず一覧が欠けるため、表示されるまで待つ */
 function untilVisible(): Promise<void> {
   if (document.visibilityState === 'visible') return Promise.resolve();
@@ -54,6 +84,36 @@ function untilVisible(): Promise<void> {
     };
     document.addEventListener('visibilitychange', onChange);
   });
+}
+
+/**
+ * プロフィール選択画面が閉じるのを待つ。外部起動なら設定済みのプロフィールを選ぶ。
+ * 進めないときは理由を返す。
+ */
+async function passProfileGate(): Promise<string | null> {
+  hideToast();
+  if (globalThis.__miosameExternal) {
+    const { netflixProfile } = await chrome.storage.local.get('netflixProfile');
+    if (!netflixProfile) {
+      return 'Netflix のプロフィール名が未設定です。拡張機能のポップアップで設定してください。';
+    }
+    // 別人のマイリストを同期しないよう、名前が完全に一致するものだけを選ぶ
+    const tiles = gateTiles().filter((t) => t.textContent?.trim() === netflixProfile);
+    if (tiles.length !== 1) {
+      return `Netflix のプロフィール「${netflixProfile}」を選べませんでした。`;
+    }
+    tiles[0]!.click();
+  }
+  const deadline = globalThis.__miosameExternal ? Date.now() + SETTLE_TIMEOUT_MS : Infinity;
+  while (gateTiles().length > 0) {
+    if (Date.now() > deadline) return 'Netflix のプロフィール選択から進めませんでした。';
+    await sleep(250);
+  }
+  // 選択後にホームへ飛ばされた場合はマイリストを開き直す（開いた先で再び注入される）
+  if (globalThis.__miosameExternal && !myListService(location.href)) {
+    location.href = `/browse/my-list${EXTERNAL_HASH}`;
+  }
+  return null;
 }
 
 /** 作品リンクの顔ぶれが一定時間変わらなくなるまで待つ。作品が出なければ false */
@@ -85,12 +145,14 @@ async function waitUntilSettled(signal: AbortSignal): Promise<boolean> {
 async function collect() {
   const service = myListService(location.href);
   if (!service) return null;
+  if (gateTiles().length > 0) throw 'gate' satisfies AbortReason;
 
   const controller = new AbortController();
   const { signal } = controller;
   const abort = (reason: AbortReason) => controller.abort(reason);
 
   const watcher = setInterval(() => {
+    if (gateTiles().length > 0) abort('gate');
     if (myListService(location.href) !== service) abort('left');
   }, 200);
   document.addEventListener(
@@ -100,11 +162,15 @@ async function collect() {
   );
   // 自動スクロールで集めるので、ユーザーが操作すると取りこぼす。
   for (const type of ['wheel', 'touchmove', 'mousedown', 'keydown']) {
-    window.addEventListener(type, (e) => e.isTrusted && abort('user'), {
-      signal,
-      capture: true,
-      passive: true,
-    });
+    window.addEventListener(
+      type,
+      (e) => {
+        if (!e.isTrusted) return;
+        if (e instanceof KeyboardEvent && MODIFIER_KEYS.has(e.key)) return;
+        abort('user');
+      },
+      { signal, capture: true, passive: true }
+    );
   }
   toast('マイリストを同期中…（操作すると中断します）', false);
 
@@ -127,15 +193,21 @@ async function run(state: { lastMessage: string }) {
       collected = await collect();
     } catch (reason) {
       if (reason === 'hidden') continue; // 再表示されたら最初からやり直す
+      if (reason === 'gate') {
+        const problem = await passProfileGate();
+        if (problem) return finish('error', problem);
+        continue;
+      }
       if (reason === 'left') return hideToast();
       if (reason === 'user') {
-        return toast('操作されたため同期を中断しました。開き直すと再実行します。');
+        return finish('error', '操作されたため同期を中断しました。開き直すと再実行します。');
       }
       throw reason;
     }
     if (!collected) return hideToast();
     if (collected.items.length === 0) {
-      return toast(
+      return finish(
+        'error',
         `${collected.diagnostics.note ?? '作品が見つかりませんでした。'}同期していません。`
       );
     }
@@ -149,9 +221,10 @@ async function run(state: { lastMessage: string }) {
       },
       diagnostics: collected.diagnostics,
     };
-    const { message } = (await chrome.runtime.sendMessage(msg)) as AutoSyncReply;
+    const { status, message } = (await chrome.runtime.sendMessage(msg)) as AutoSyncReply;
     // Netflix は作品詳細を閉じるたびに再実行されるので、同じ結果は繰り返し出さない
-    if (message !== state.lastMessage) toast(message);
+    if (globalThis.__miosameExternal || message !== state.lastMessage)
+      finish(status, message);
     else hideToast();
     state.lastMessage = message;
     return;
@@ -159,12 +232,13 @@ async function run(state: { lastMessage: string }) {
 }
 
 const state = (globalThis.__miosameAutoSync ??= { running: false, lastMessage: '' });
-if (!state.running) {
+// 外部起動では最初に知らせた結果を確定とし、再注入されてもやり直さない
+if (!state.running && !globalThis.__miosameReported) {
   state.running = true;
   run(state)
     .catch((e: unknown) => {
       console.error('[MIOSAME]', e);
-      toast('同期に失敗しました。');
+      finish('error', '同期に失敗しました。');
     })
     .finally(() => {
       state.running = false;
