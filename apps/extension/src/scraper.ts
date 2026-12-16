@@ -50,9 +50,9 @@ export async function scrapeMyList(
   // ================= Netflix =================
   if (host.includes('netflix.com')) {
     result.service = 'netflix';
-    // 「マイNetflix」画面の「マイリスト」行（横スクロール）だけを対象にする。
-    // 他の行やお知らせ欄にも作品リンクがあるため、ページ全体からは拾わない。
-    // DOM には前後十数件しか無いので、右矢印で送りながら集める。末尾の次は先頭に戻る。
+    // 画面の「マイリスト」行は一部の作品しか出さない（2026-12 時点で 159 件中 129 件）ため、
+    // 行は「プロフィール選択を抜けてページが表示された」目印にだけ使い、
+    // 作品はページ自身がマイリストの取得に使う API（pathEvaluator）からまとめて読む。
     const findRow = () =>
       Array.from(
         document.querySelectorAll('[data-uia^="carousel-row-section"]')
@@ -75,64 +75,59 @@ export async function scrapeMyList(
         'Netflix の画面に「マイリスト」の行が見つかりませんでした。';
       return result;
     }
-    const listRow = row;
 
-    const map = new Map<string, ScrapedItem>();
-    /** 表示中のカードを取り込み、その ID を並び順で返す */
-    const collect = (): string[] => {
-      const ids: string[] = [];
-      for (const a of listRow.querySelectorAll('a[href*="jbv="]')) {
-        const id = (a.getAttribute('href') ?? '').match(/[?&]jbv=(\d+)/)?.[1];
-        if (!id) continue;
-        ids.push(id);
-        if (!map.has(id)) {
-          map.set(id, { service: 'netflix', externalId: id, title: titleOf(a) });
-        }
-      }
-      return ids;
+    type Graph = {
+      jsonGraph?: {
+        mylist?: Record<string, { $type?: string; value?: unknown[] } | undefined>;
+        videos?: Record<string, { title?: { value?: unknown } } | undefined>;
+      };
     };
-    const nextButton = () =>
-      listRow.querySelector<HTMLButtonElement>(
-        '[data-uia="carousel-hawkins-right-button"]'
-      );
-
-    const firstId = collect()[0];
-    // 全件が1画面に収まるときは矢印が出ない
-    let complete = !nextButton();
-    let firstLeft = false;
-    let stagnant = 0;
-    let clicks = 0;
-    while (!complete && clicks < 300) {
-      const before = map.size;
-      const button = nextButton();
-      if (!button) break;
-      button.click();
-      clicks++;
-
-      // カードの並びが 500ms 変わらなくなるまで待つ（最大 4 秒）
-      let prev = '';
-      let same = 0;
-      for (let i = 0; i < 40 && same < 5; i++) {
-        await sleep(100);
+    const PAGE = 100;
+    const map = new Map<string, ScrapedItem>();
+    let pages = 0;
+    try {
+      // 末尾より先は値の無い atom が返る。1 ページに満たなければ終わり
+      for (let from = 0; from < 2000; from += PAGE) {
         signal?.throwIfAborted();
-        const ids = collect().join();
-        same = ids === prev ? same + 1 : 0;
-        prev = ids;
+        const body = new URLSearchParams();
+        body.append('path', JSON.stringify(['mylist', { from, to: from + PAGE - 1 }, 'title']));
+        const res = await fetch(
+          '/nq/website/memberapi/release/pathEvaluator?withSize=true&materialize=true&original_path=%2Fshakti%2Fmre%2FpathEvaluator',
+          {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            body,
+            signal,
+          }
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const graph = ((await res.json()) as Graph).jsonGraph;
+        if (!graph?.mylist) throw new Error('応答にマイリストがありません');
+        pages++;
+        let got = 0;
+        for (let i = from; i < from + PAGE; i++) {
+          const ref = graph.mylist[String(i)];
+          const id = ref?.$type === 'ref' ? ref.value?.[1] : undefined;
+          if (typeof id !== 'string' && typeof id !== 'number') continue;
+          const title = graph.videos?.[String(id)]?.title?.value;
+          if (typeof title !== 'string' || !title.trim()) {
+            throw new Error(`作品 ${id} のタイトルがありません`);
+          }
+          got++;
+          if (!map.has(String(id))) {
+            map.set(String(id), { service: 'netflix', externalId: String(id), title: title.trim() });
+          }
+        }
+        if (got < PAGE) break;
       }
-
-      const firstShown = firstId !== undefined && collect().includes(firstId);
-      if (!firstShown) firstLeft = true;
-      stagnant = map.size === before ? stagnant + 1 : 0;
-      // 先頭が一度消えて再び現れた＝一周した。件数が少なく先頭が消えない場合は、
-      // 送っても増えなくなったことで判断する。
-      complete = firstShown && stagnant > 0 && (firstLeft || stagnant >= 3);
-    }
-
-    result.diagnostics.scrollIterations = clicks;
-    if (!complete) {
-      result.diagnostics.note = `Netflix のマイリストを最後まで読み取れませんでした（${map.size} 件で中断）。`;
+    } catch (e) {
+      signal?.throwIfAborted();
+      result.diagnostics.note = `Netflix のマイリストを取得できませんでした（${e instanceof Error ? e.message : String(e)}）。`;
       return result;
     }
+
+    result.diagnostics.scrollIterations = pages;
     result.items = Array.from(map.values());
     return result;
   }
