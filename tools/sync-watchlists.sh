@@ -32,6 +32,20 @@ fail() { log "$1"; notify "$1"; exit 2; }
 chrome_running() { pgrep -x 'Google Chrome' >/dev/null; }
 screen_locked() { ioreg -n Root -d1 -a | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; }
 
+# 画面ロックの解除を待つ（待った合計が UNLOCK_WAIT を超えたら終了）。
+# ロック中は Chrome がページを描かないため、拡張機能がマイリストを読み進められない
+LOCK_WAITED=0
+wait_unlock() {
+  screen_locked || return 0
+  log '画面ロックの解除を待っています。'
+  while screen_locked; do
+    [ $LOCK_WAITED -ge "$UNLOCK_WAIT" ] && fail '画面がロックされたままのため同期できませんでした。'
+    sleep 30; LOCK_WAITED=$((LOCK_WAITED + 30))
+  done
+  log '画面ロックが解除されました。'
+  caffeinate -u -t 5 # 消えていたディスプレイを点ける
+}
+
 tab_count() {
   osascript -e 'tell application "Google Chrome"' -e 'set n to 0' \
     -e 'repeat with w in windows' -e 'set n to n + (count of tabs of w)' -e 'end repeat' \
@@ -102,6 +116,8 @@ sync_once() {
   deadline=$((SECONDS + TIMEOUT))
   while [ $SECONDS -lt $deadline ]; do
     sleep 2
+    # 途中でロックされたら、読みかけのページは捨てて解除後にやり直す
+    if screen_locked; then STATUS=locked; return; fi
     title=$(window_title "$WIN") || { WIN=''; DETAIL='ウィンドウが閉じられました。'; return; }
     case "$title" in
       MIOSAME:*)
@@ -115,14 +131,21 @@ sync_once() {
 }
 
 sync_service() {
-  local name=$1 url=$2 attempt
-  for attempt in 1 2; do
+  local name=$1 url=$2 attempt=1
+  while [ $attempt -le 2 ]; do
     sync_once "$url"
+    if [ "$STATUS" = locked ]; then
+      log "$name: 同期中に画面がロックされたため、解除後にやり直します。"
+      [ -n "$WIN" ] && close_window "$WIN"
+      wait_unlock
+      continue # ロックによる中断はやり直しの回数に数えない
+    fi
     log "$name [$STATUS] $DETAIL"
     if [ "$STATUS" = ok ]; then close_window "$WIN"; return 0; fi
     [ "$STATUS" = hold ] && break
     # 操作による中断などは 1 回だけやり直す
     if [ $attempt = 1 ] && [ -n "$WIN" ]; then close_window "$WIN"; sleep 3; else break; fi
+    attempt=$((attempt + 1))
   done
   notify "$name: $DETAIL"
   return 1
@@ -142,15 +165,11 @@ fi
 echo $$ > "$LOCK_DIR/pid"
 trap 'rm -rf "$LOCK_DIR"' EXIT
 
-waited=0
-while screen_locked; do
-  [ $waited = 0 ] && log '画面ロックの解除を待っています。'
-  [ $waited -ge "$UNLOCK_WAIT" ] && fail '画面がロックされたままのため同期できませんでした。'
-  sleep 30; waited=$((waited + 30))
-done
+wait_unlock
 
-# 同期中にディスプレイが消えると止まるので、終わるまで点けておく
-caffeinate -d -u -t $((TIMEOUT * 4 + 60)) & CAFFEINATE=$!
+# 同期中にディスプレイが消えると止まるので、このスクリプトが終わるまで点けておく
+caffeinate -u -t 5
+caffeinate -d -w $$ & CAFFEINATE=$!
 disown
 trap 'kill $CAFFEINATE 2>/dev/null; rm -rf "$LOCK_DIR"' EXIT
 
