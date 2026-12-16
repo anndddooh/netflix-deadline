@@ -8,6 +8,7 @@ import {
   type AutoSyncMessage,
   type AutoSyncReply,
   type LastAutoSync,
+  type LastAutoSyncs,
 } from './messages';
 import { isSuspiciousRemoval, myListService } from './mylist';
 
@@ -169,7 +170,15 @@ chrome.runtime.onMessage.addListener(
           message: `${SERVICE_NAME[msg.payload.service]}: ${message}`,
           detail,
         };
-        await chrome.storage.local.set({ lastAutoSync: last });
+        const { lastAutoSyncs } = await chrome.storage.local.get('lastAutoSyncs');
+        await chrome.storage.local.set({
+          lastAutoSyncs: {
+            ...(lastAutoSyncs as LastAutoSyncs | undefined),
+            [msg.payload.service]: last,
+          } satisfies LastAutoSyncs,
+        });
+        // 以前の形式（1 件だけ保持）は不要なので消す
+        await chrome.storage.local.remove('lastAutoSync');
         sendResponse({ status, message });
       });
     return true; // 非同期で応答する
