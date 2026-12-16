@@ -85,6 +85,7 @@ export async function scrapeMyList(
     const PAGE = 100;
     const map = new Map<string, ScrapedItem>();
     let pages = 0;
+    let complete = false;
     try {
       // 末尾より先は値の無い atom が返る。1 ページに満たなければ終わり
       for (let from = 0; from < 2000; from += PAGE) {
@@ -119,11 +120,19 @@ export async function scrapeMyList(
             map.set(String(id), { service: 'netflix', externalId: String(id), title: title.trim() });
           }
         }
-        if (got < PAGE) break;
+        if (got < PAGE) {
+          complete = true;
+          break;
+        }
       }
     } catch (e) {
       signal?.throwIfAborted();
       result.diagnostics.note = `Netflix のマイリストを取得できませんでした（${e instanceof Error ? e.message : String(e)}）。`;
+      return result;
+    }
+
+    if (!complete) {
+      result.diagnostics.note = `Netflix のマイリストを最後まで読み取れませんでした（${map.size} 件で中断）。`;
       return result;
     }
 
