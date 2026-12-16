@@ -1,4 +1,4 @@
-import type { SyncWatchlistRequest } from '@netflix-deadline/shared';
+import type { StreamingService, SyncWatchlistRequest } from '@netflix-deadline/shared';
 import type { ScrapeResult } from './scraper';
 
 /** auto-sync.ts（ページ側）→ background.ts */
@@ -24,10 +24,16 @@ export interface AutoSyncReply {
   message: string;
 }
 
-/** chrome.storage.local の lastAutoSync。ポップアップで直近の結果を表示する */
+/** サービスごとの直近の自動同期の結果。ポップアップで表示する */
 export interface LastAutoSync {
   at: number;
   message: string;
-  /** 保留時のみ: 削除扱いになる作品の一覧 */
+  /** 削除・追加した作品や、保留時に削除扱いになる作品の一覧 */
   detail?: string;
 }
+
+/**
+ * chrome.storage.local の lastAutoSyncs。
+ * 続けて別のサービスを同期しても、前のサービスの結果（保留の作品一覧など）が消えないよう分けて持つ
+ */
+export type LastAutoSyncs = Partial<Record<StreamingService, LastAutoSync>>;

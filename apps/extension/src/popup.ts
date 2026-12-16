@@ -1,6 +1,6 @@
 import type { SyncWatchlistRequest } from '@netflix-deadline/shared';
 import { postSync } from './api';
-import type { LastAutoSync } from './messages';
+import type { LastAutoSync, LastAutoSyncs } from './messages';
 import { scrapeMyList, type ScrapeResult } from './scraper';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
@@ -18,16 +18,27 @@ const setStatus = (msg: string) => {
   statusEl.textContent = msg;
 };
 
-// 初回ロード: 保存済みの設定と、直近の自動同期の結果を復元
-chrome.storage.local.get(['apiUrl', 'token', 'netflixProfile', 'lastAutoSync']).then((v: Record<string, unknown>) => {
-  apiUrlInput.value = (v.apiUrl as string) ?? 'http://localhost:8787';
-  tokenInput.value = (v.token as string) ?? '';
-  netflixProfileInput.value = (v.netflixProfile as string) ?? '';
-  const last = v.lastAutoSync as LastAutoSync | undefined;
-  if (last) {
-    setStatus(`直近の自動同期（${new Date(last.at).toLocaleString('ja-JP')}）\n${last.message}${last.detail ? `\n\n${last.detail}` : ''}`);
-  }
-});
+const formatLast = (last: LastAutoSync) =>
+  `直近の自動同期（${new Date(last.at).toLocaleString('ja-JP')}）\n${last.message}${last.detail ? `\n\n${last.detail}` : ''}`;
+
+// 初回ロード: 保存済みの設定と、サービスごとの直近の自動同期の結果を復元（新しい順）
+chrome.storage.local
+  .get(['apiUrl', 'token', 'netflixProfile', 'lastAutoSyncs', 'lastAutoSync'])
+  .then((v: Record<string, unknown>) => {
+    apiUrlInput.value = (v.apiUrl as string) ?? 'http://localhost:8787';
+    tokenInput.value = (v.token as string) ?? '';
+    netflixProfileInput.value = (v.netflixProfile as string) ?? '';
+    const byService = v.lastAutoSyncs as LastAutoSyncs | undefined;
+    // 以前の形式で保存された結果しか無い場合はそれを出す
+    const lasts = byService
+      ? Object.values(byService).filter((l): l is LastAutoSync => !!l)
+      : v.lastAutoSync
+        ? [v.lastAutoSync as LastAutoSync]
+        : [];
+    if (lasts.length > 0) {
+      setStatus(lasts.sort((a, b) => b.at - a.at).map(formatLast).join('\n\n――――――――\n\n'));
+    }
+  });
 
 $<HTMLButtonElement>('save').addEventListener('click', async () => {
   await chrome.storage.local.set({
