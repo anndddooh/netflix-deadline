@@ -19,6 +19,10 @@ PROFILE="${MIOSAME_CHROME_PROFILE:-Default}"
 TIMEOUT="${MIOSAME_TIMEOUT:-240}"            # 1 サービスあたりの待ち時間（秒）
 UNLOCK_WAIT="${MIOSAME_UNLOCK_WAIT:-43200}"  # 画面ロックの解除を待つ上限（秒）
 LOCK_DIR="${TMPDIR:-/tmp}/miosame-sync.lock"
+# 画面ロックの解除待ちを LINE で知らせるときの API と、拡張機能のペアリングトークンを書いたファイル。
+# ファイルが無ければ知らせない
+API_URL="${MIOSAME_API_URL:-https://netflix-deadline-api.annndddddooooooo.workers.dev}"
+TOKEN_FILE="${MIOSAME_TOKEN_FILE:-$HOME/Library/Application Support/miosame/token}"
 
 log() { echo "$(date '+%F %T') $*"; }
 # 画面ロック中や許可待ちでは応答が返らないことがあるため、待たずに進む
@@ -29,6 +33,21 @@ notify() {
 }
 fail() { log "$1"; notify "$1"; exit 2; }
 
+# LINE に解除待ちを知らせる。トークンが他のプロセスから見えないよう、引数ではなく標準入力で curl に渡す
+notify_line() {
+  local token res
+  [ -r "$TOKEN_FILE" ] || return 0
+  token=$(tr -d '[:space:]' < "$TOKEN_FILE")
+  [ -n "$token" ] || return 0
+  if res=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
+    curl -sS -m 15 -K - -X POST "$API_URL/api/line/notify-unlock" -w ' (%{http_code})' 2>&1) &&
+    [ "${res##* }" = '(200)' ]; then
+    log 'LINE に画面ロックの解除待ちを知らせました。'
+  else
+    log "LINE に知らせられませんでした: ${res//$'\n'/ }"
+  fi
+}
+
 chrome_running() { pgrep -x 'Google Chrome' >/dev/null; }
 screen_locked() { ioreg -n Root -d1 -a | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; }
 
@@ -38,6 +57,7 @@ wait_unlock() {
   local waited=0
   screen_locked || return 0
   log '画面ロックの解除を待っています。'
+  notify_line
   while screen_locked; do
     [ $waited -ge "$UNLOCK_WAIT" ] && fail '画面がロックされたままのため同期できませんでした。'
     sleep 30; waited=$((waited + 30))
