@@ -32,15 +32,15 @@ fail() { log "$1"; notify "$1"; exit 2; }
 chrome_running() { pgrep -x 'Google Chrome' >/dev/null; }
 screen_locked() { ioreg -n Root -d1 -a | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; }
 
-# 画面ロックの解除を待つ（待った合計が UNLOCK_WAIT を超えたら終了）。
+# 画面ロックの解除を待つ（1 回のロックで UNLOCK_WAIT を超えて待ったら終了）。
 # ロック中は Chrome がページを描かないため、拡張機能がマイリストを読み進められない
-LOCK_WAITED=0
 wait_unlock() {
+  local waited=0
   screen_locked || return 0
   log '画面ロックの解除を待っています。'
   while screen_locked; do
-    [ $LOCK_WAITED -ge "$UNLOCK_WAIT" ] && fail '画面がロックされたままのため同期できませんでした。'
-    sleep 30; LOCK_WAITED=$((LOCK_WAITED + 30))
+    [ $waited -ge "$UNLOCK_WAIT" ] && fail '画面がロックされたままのため同期できませんでした。'
+    sleep 30; waited=$((waited + 30))
   done
   log '画面ロックが解除されました。'
   caffeinate -u -t 5 # 消えていたディスプレイを点ける
