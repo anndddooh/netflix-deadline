@@ -27,8 +27,9 @@ npm run build -w @netflix-deadline/extension
 3. Netflix マイリスト（`netflix.com/browse/my-list`）または
    Prime ウォッチリスト（`primevideo.com` のウォッチリスト）を開く
    - 開くだけで自動的に同期される。結果は画面右下とポップアップに表示される
-   - 一覧は画面に一部しか描画されないため、自動スクロールで全件収集する（数十秒）。
-     Netflix は「マイNetflix」画面の「マイリスト」行を右矢印で一周させる
+   - Prime は一覧が画面に一部しか描画されないため、自動スクロールで全件収集する（数十秒）
+   - Netflix は「マイNetflix」画面の「マイリスト」行が一部の作品しか出さないため、
+     ページが使っているマイリスト取得 API（pathEvaluator）から全件を読む（数秒）
 
 新規作品の配信終了日は毎時の cron が取得する。すぐ欲しいときはポップアップの「突き合わせ」を押す。
 
