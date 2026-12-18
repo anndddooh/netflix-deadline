@@ -30,6 +30,7 @@ import {
   handleWebhook as handleLineWebhook,
   lineConfigFromEnv,
   LINK_CODE_TTL_MS as LINE_LINK_TTL_MS,
+  pushText as linePushText,
   verifySignature as verifyLineSignature,
 } from './line';
 import {
@@ -425,6 +426,30 @@ app.post('/api/line/webhook', async (c) => {
     console.error('[line webhook] failed:', e);
   }));
   return c.body(null, 200);
+});
+
+/**
+ * 定期同期（tools/sync-watchlists.sh）が画面ロックの解除を待ち始めたことを LINE で知らせる。
+ * 拡張機能のペアリングトークンで呼ぶ。送る文面はサーバ側で決め、任意の文面は送らせない。
+ */
+app.post('/api/line/notify-unlock', async (c) => {
+  const db = drizzle(c.env.DB);
+  const user = await authenticate(c, db);
+  if (!user) return c.json({ error: 'unauthorized' }, 401);
+  const cfg = lineConfigFromEnv(c.env);
+  if (!cfg) {
+    return c.json({ error: 'LINE が未設定（管理者が LINE_CHANNEL_* を設定してください）' }, 503);
+  }
+  if (!user.lineUserId) return c.json({ error: 'LINE が連携されていません' }, 409);
+  try {
+    await linePushText(cfg, {
+      to: user.lineUserId,
+      text: 'マイリストの定期同期が、Mac の画面ロックの解除を待っています。ロックを解除すると同期を続けます。',
+    });
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : String(e) }, 502);
+  }
+  return c.json({ ok: true });
 });
 
 // ====================== Alexa 連携 ======================
