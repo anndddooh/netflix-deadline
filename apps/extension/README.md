@@ -50,6 +50,14 @@ tools/install-sync-schedule.sh uninstall  # 解除
   環境変数 `MIOSAME_CHROME_PROFILE` でフォルダ名を指定する（定期実行では `sync-watchlists.sh` の既定値を変える）
 - 初回は、Chrome の操作を許可するか macOS に聞かれる
 - 画面ロック中は解除されるまで待つ（ロック 1 回につき最大 12 時間）。同期の途中でロックされたら、そのサービスを解除後にやり直す。同期中は 1〜2 分 Chrome が前面に出る
+- 画面ロックの解除を待ち始めたら、LINE で知らせる（Web の設定で LINE 連携済みのとき）。
+  使うには、Web の設定画面の「ペアリングトークン」をコピーしてから次を実行し、トークンをファイルに置く
+  （置かなければ知らせない。トークンを再発行したら置き直す）
+
+  ```bash
+  (umask 077; pbpaste > ~/Library/Application\ Support/miosame/token)
+  ```
+
 - 保留・失敗したときは通知を出し、ウィンドウを開いたまま残す
 - ログ: `~/Library/Logs/miosame-sync.log`
 
